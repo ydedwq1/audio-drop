@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Encrypted Audio Terminal</title>
+    <style>
+        body { font-family: sans-serif; background: #121212; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+        .box { background: #1e1e1e; padding: 24px; border-radius: 12px; text-align: center; width: 90%; max-width: 360px; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        input { width: 100%; padding: 12px; margin: 12px 0; border-radius: 6px; border: 1px solid #333; background: #2a2a2a; color: #fff; box-sizing: border-box; font-size: 16px; }
+        button { width: 100%; padding: 14px; background: #007bff; color: white; border: none; border-radius: 6px; font-size: 16px; cursor: pointer; font-weight: bold; }
+        button:active { background: #0056b3; }
+        #status { margin-top: 15px; font-size: 14px; color: #aaa; word-wrap: break-word; }
+        audio { width: 100%; margin-top: 15px; display: none; }
+    </style>
+</head>
+<body>
+
+<div class="box">
+    <h3>Аудио-терминал</h3>
+    <input type="password" id="passInput" placeholder="Введи пароль расшифровки">
+    <button onclick="fetchAndPlay()">Расшифровать и играть</button>
+    <div id="status">Ожидание команды...</div>
+    <audio id="player" controls></audio>
+</div>
+
+<script>
+function base64ToBytes(b64) {
+    const binString = atob(b64);
+    return Uint8Array.from(binString, (m) => m.codePointAt(0));
+}
+
+async function fetchAndPlay() {
+    const status = document.getElementById('status');
+    const password = document.getElementById('passInput').value;
+    const player = document.getElementById('player');
+
+    if (!password) {
+        status.textContent = "Ошибка: введи пароль!";
+        return;
+    }
+
+    try {
+        status.textContent = "Скачивание payload.json...";
+        const response = await fetch('payload.json?t=' + Date.now());
+        if (!response.ok) throw new Error("Файл payload.json не найден (подожди 30 сек после отправки)");
+        
+        const payload = await response.json();
+        status.textContent = "Расшифровка AES-GCM...";
+
+        const salt = base64ToBytes(payload.salt);
+        const nonce = base64ToBytes(payload.nonce);
+        const ciphertext = base64ToBytes(payload.ciphertext);
+
+        const enc = new TextEncoder();
+        const keyMaterial = await window.crypto.subtle.importKey(
+            "raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]
+        );
+
+        const key = await window.crypto.subtle.deriveKey(
+            { name: "PBKDF2", salt: salt, iterations: 100000, hash: "SHA-256" },
+            keyMaterial,
+            { name: "AES-GCM", length: 256 },
+            false,
+            ["decrypt"]
+        );
+
+        const decryptedBuffer = await window.crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: nonce },
+            key,
+            ciphertext
+        );
+
+        const blob = new Blob([decryptedBuffer], { type: payload.mime || "audio/wav" });
+        const audioUrl = URL.createObjectURL(blob);
+
+        player.src = audioUrl;
+        player.style.display = "block";
+        await player.play();
+        status.textContent = "Воспроизведение!";
+
+    } catch (err) {
+        console.error(err);
+        status.textContent = "Ошибка: " + err.message;
+    }
+}
+</script>
+
+</body>
+</html>
